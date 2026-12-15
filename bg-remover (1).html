@@ -150,7 +150,17 @@ summary{cursor:pointer;color:var(--accent);font-size:15px;min-height:36px;displa
 .ed-top{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line)}
 .ed-top b{font-size:17px}
 .stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:10px;background:repeating-conic-gradient(#d9d9d9 0 25%,#fff 0 50%) 0 0/16px 16px;touch-action:none}
-.stage canvas{max-width:100%;max-height:60vh;cursor:crosshair}
+.stage canvas{max-width:100%;max-height:56vh;cursor:crosshair}
+.stage[data-bg=white]{background:#fff}.stage[data-bg=dark]{background:#1d1d1f}.stage[data-bg=pink]{background:#ff2fa8}
+.stage[data-bg=green]{background:#2f7d4f}.stage[data-bg=blue]{background:#2a5db0}
+.edbg{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted);margin-left:auto}
+.edbg button{width:32px;height:32px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}
+.edbg button[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.redo{margin:0 16px 12px;border:1px solid var(--line);border-radius:12px;padding:6px 12px}
+.redo summary{min-height:40px}
+.redo .row{gap:10px 18px;padding:6px 0 4px}
+.redo label{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted)}
+.redo input[type=range]{width:150px;accent-color:var(--accent)}
 .ed-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 16px}
 .mode{min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
 .mode[aria-pressed=true].restore{background:var(--soft);border-color:var(--accent);color:var(--accent)}
@@ -167,7 +177,26 @@ summary{cursor:pointer;color:var(--accent);font-size:15px;min-height:36px;displa
       <button class="mode restore" data-mode="restore" aria-pressed="true">復元（消えすぎを戻す）</button>
       <button class="mode erase" data-mode="erase" aria-pressed="false">消去（消し残しを消す）</button>
       <label>ブラシ <input type="range" id="brush" min="4" max="120" value="30"></label>
+      <div class="edbg" role="group" aria-label="手直し中の背景">背景
+        <button data-bg="check" aria-pressed="true" title="チェック柄" style="background:repeating-conic-gradient(#cfcfcf 0 25%,#fff 0 50%) 0 0/10px 10px"></button>
+        <button data-bg="white" aria-pressed="false" title="白" style="background:#fff"></button>
+        <button data-bg="dark" aria-pressed="false" title="黒" style="background:#1d1d1f"></button>
+        <button data-bg="pink" aria-pressed="false" title="ピンク" style="background:#ff2fa8"></button>
+        <button data-bg="green" aria-pressed="false" title="緑" style="background:#2f7d4f"></button>
+        <button data-bg="blue" aria-pressed="false" title="青" style="background:#2a5db0"></button>
+      </div>
     </div>
+    <details class="redo" id="redo">
+      <summary>この画像だけ、自動の透過をやり直す</summary>
+      <div class="row">
+        <label>背景の消し具合 <b id="ed-tol-v">16</b><input type="range" id="ed-tol" min="6" max="40" value="16"></label>
+        <label>囲まれた部分
+          <select id="ed-holes"><option value="auto">自動で判断</option><option value="keep">全部残す</option><option value="remove">背景と同じ色なら消す</option></select></label>
+        <label class="check" style="color:var(--ink)"><input type="checkbox" id="ed-ai" checked>AIを使う</label>
+        <button class="btn" id="ed-redo">この設定でやり直す</button>
+      </div>
+      <p class="hint" style="margin:0 0 6px">背景が残る → 消し具合を右へ ／ 絵のふちが欠ける → 左へ ／ 白い所が穴になる → 「全部残す」 ／ 絵の一部が丸ごと消える → AIを外す</p>
+    </details>
     <div class="ed-bot">
       <button class="btn main" id="ed-save">この内容で決定</button>
       <button class="btn" id="ed-undo">1つ戻す</button>
@@ -606,7 +635,7 @@ summary{cursor:pointer;color:var(--accent);font-size:15px;min-height:36px;displa
     return { data: out, info };
   }
 
-  const api = { smartAlpha, detectBg };
+  const api = { smartAlpha, detectBg, label };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ClipAlgo = api;
 })(typeof self !== "undefined" ? self : this);
@@ -752,6 +781,7 @@ async function processAll() {
       if (useAI && !it.mask) it.mask = await aiMask(it.file, w, h);
       const px = new Uint8ClampedArray(it.src.data);
       const r = await runAlgo(px, w, h, useAI ? it.mask.slice() : null, opts());
+      it.opt = null;
       it.auto = new ImageData(new Uint8ClampedArray(r.data), w, h);
       it.cut = new ImageData(new Uint8ClampedArray(r.data), w, h);
       it.method = useAI ? "AI＋色" : "色";
@@ -762,16 +792,37 @@ async function processAll() {
   }
   $("msg").textContent = n ? `${n}枚できました。気になる所は「手直し」で直せます。` : "";
 }
+// 目に見えないほど薄いゴミ(消し残しのもや・手直しのブラシ跡)を消す。
+// これが端に残っていると、余白カットの範囲が広がって絵が中央からずれる
+function cleanDust(img) {
+  const { width: w, height: h } = img, d = new Uint8ClampedArray(img.data), n = w * h;
+  const vis = new Uint8Array(n);
+  for (let i = 0; i < n; i++) vis[i] = d[i * 4 + 3] > 8 ? 1 : 0;
+  const L = ClipAlgo.label(vis, w, h), m = L.n + 1;
+  if (L.n < 2) return new ImageData(d, w, h);
+  const cnt = new Float64Array(m), sum = new Float64Array(m), mx = new Uint8Array(m);
+  for (let i = 0; i < n; i++) { const l = L.lab[i]; if (!l) continue; const a = d[i * 4 + 3]; cnt[l]++; sum[l] += a; if (a > mx[l]) mx[l] = a; }
+  let total = 0; for (let l = 1; l < m; l++) total += cnt[l];
+  const drop = new Uint8Array(m);
+  for (let l = 1; l < m; l++) {
+    const faint = mx[l] < 96;                                                   // 全体がうっすら
+    const tinySoft = cnt[l] < Math.max(24, total * 0.0002) && sum[l] / cnt[l] < 160; // 小さくて半透明
+    drop[l] = faint || tinySoft ? 1 : 0;
+  }
+  for (let i = 0; i < n; i++) if (drop[L.lab[i]]) d[i * 4 + 3] = 0;
+  return new ImageData(d, w, h);
+}
 function trimBox(img) {
   const { width: w, height: h, data } = img; let x0 = w, y0 = h, x1 = -1, y1 = -1;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3] > 8) {
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3] > 24) {
     if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
   }
   return x1 < 0 ? [0, 0, w, h] : [x0, y0, x1 + 1, y1 + 1];
 }
 // 仕上げ: 余白カット → 拡大縮小 → 正方形
 function finish(it, maxSide) {
-  const img = it.cut, full = document.createElement("canvas");
+  if (it.cleanFor !== it.cut) { it.clean = cleanDust(it.cut); it.cleanFor = it.cut; }
+  const img = it.clean, full = document.createElement("canvas");
   full.width = img.width; full.height = img.height; full.getContext("2d").putImageData(img, 0, 0);
   const [x0, y0, x1, y1] = $("trim").checked ? trimBox(img) : [0, 0, img.width, img.height];
   const tw = x1 - x0, th = y1 - y0, target = maxSide || +$("size").value;
@@ -850,6 +901,10 @@ async function saveZip() {
 // ---------- 手直しエディタ ----------
 const ed = { it: null, mode: "restore", undo: [], full: null, cv: $("ed-cv"), drawing: false, last: null };
 function openEditor(it) {
+  const o = it.opt || opts();
+  $("ed-tol").value = o.tol; $("ed-tol-v").textContent = o.tol; $("ed-holes").value = o.holes;
+  $("ed-ai").checked = it.opt ? it.opt.ai : it.method === "AI＋色";
+  $("ed-ai").disabled = aiState !== "ready";
   ed.it = it; ed.undo = []; ed.work = new ImageData(new Uint8ClampedArray(it.cut.data), it.cut.width, it.cut.height);
   ed.full = document.createElement("canvas"); ed.full.width = it.cut.width; ed.full.height = it.cut.height;
   ed.full.getContext("2d").putImageData(ed.work, 0, 0);
@@ -866,7 +921,7 @@ function brushAt(cx, cy) {
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const dd = Math.hypot(x - cx, y - cy); if (dd > r) continue;
     const t = Math.min(1, (r - dd) / Math.max(1.5, r * 0.25)), i = (y * W + x) * 4;
-    if (ed.mode === "erase") d[i + 3] = Math.round(d[i + 3] * (1 - t));
+    if (ed.mode === "erase") { const a = Math.round(d[i + 3] * (1 - t)); d[i + 3] = a < 24 ? 0 : a; } // 薄いブラシ跡を残さない
     else { const a = Math.max(d[i + 3], Math.round(o[i + 3] * t)); if (a > d[i + 3]) { d[i] = o[i]; d[i + 1] = o[i + 1]; d[i + 2] = o[i + 2]; d[i + 3] = a; } }
   }
   ed.full.getContext("2d").putImageData(ed.work, 0, 0, x0, y0, x1 - x0, y1 - y0);
@@ -888,6 +943,25 @@ document.querySelectorAll(".mode").forEach(b => b.addEventListener("click", () =
   ed.mode = b.dataset.mode; document.querySelectorAll(".mode").forEach(x => x.setAttribute("aria-pressed", x === b));
 }));
 $("ed-undo").addEventListener("click", () => { const u = ed.undo.pop(); if (!u) return; ed.work.data.set(u); ed.full.getContext("2d").putImageData(ed.work, 0, 0); drawEd(); });
+document.querySelectorAll(".edbg button").forEach(b => b.addEventListener("click", () => {
+  $("stage").dataset.bg = b.dataset.bg; document.querySelectorAll(".edbg button").forEach(x => x.setAttribute("aria-pressed", x === b));
+}));
+$("ed-tol").addEventListener("input", e => $("ed-tol-v").textContent = e.target.value);
+$("ed-redo").addEventListener("click", async () => {
+  const it = ed.it, btn = $("ed-redo"), useAI = $("ed-ai").checked && aiState === "ready";
+  btn.disabled = true; btn.textContent = "やり直しています…";
+  try {
+    const { width: w, height: h } = it.src;
+    if (useAI && !it.mask) it.mask = await aiMask(it.file, w, h);
+    const o = { tol: +$("ed-tol").value, feather: +$("feather").value, holes: $("ed-holes").value };
+    const r = await runAlgo(new Uint8ClampedArray(it.src.data), w, h, useAI ? it.mask.slice() : null, o);
+    ed.undo.push(new Uint8ClampedArray(ed.work.data));
+    it.auto = new ImageData(new Uint8ClampedArray(r.data), w, h);
+    it.opt = Object.assign({ ai: useAI }, o); it.method = useAI ? "AI＋色" : "色";
+    ed.work.data.set(r.data); ed.full.getContext("2d").putImageData(ed.work, 0, 0); drawEd();
+  } catch (e) { console.error(e); $("msg").textContent = "やり直しに失敗しました"; }
+  btn.disabled = false; btn.textContent = "この設定でやり直す";
+});
 $("ed-reset").addEventListener("click", () => { ed.undo.push(new Uint8ClampedArray(ed.work.data)); ed.work.data.set(ed.it.auto.data); ed.full.getContext("2d").putImageData(ed.work, 0, 0); drawEd(); });
 $("ed-save").addEventListener("click", async () => { ed.it.cut = ed.work; await refreshPreview(ed.it); closeEd(); render(); });
 function closeEd() { $("ov").classList.remove("open"); }
