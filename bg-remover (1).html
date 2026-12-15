@@ -1,0 +1,927 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI背景透過ツール</title>
+<meta name="claude:search" content="クリップアート用の背景透過ツール。画像をまとめてドロップすると、AIと色の判定で背景だけを透明にし、余白カット・3000pxへの拡大・300dpi設定・連番リネームまでして、PNGやZIPで保存できる。透過の仕上がりはブラシで手直しでき、チェック柄・黒・ピンクの背景で確認できる。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: やさしく実務的。作業台のように、迷わず進める
+   IDEA: 切り抜き作業用のカッティングマット(方眼とチェック柄)
+   PICTURE: ドロップ面と、透過結果がチェック柄の上に並ぶ一覧そのもの
+   COLOUR and TYPE: セージグリーン + 白 + ピンクの差し色 / Zen Maru Gothic
+   LAYOUT: 1カラム。設定 → ドロップ → 一覧 → 保存 の順に上から下へ */
+:root{color-scheme:light dark;
+  --bg:light-dark(#EEF2EC,#151B18);--card:light-dark(#FFFFFF,#1F2724);--ink:light-dark(#1E2B26,#E6EEE9);
+  --muted:light-dark(#5F6E67,#9AAAA2);--line:light-dark(#D3DCD4,#33403A);--accent:light-dark(#2E6B58,#7CC3A8);
+  --on-accent:light-dark(#FFFFFF,#10201A);--soft:light-dark(#DCEBE3,#24392F);--pink:light-dark(#C2557A,#EE9BB8);
+  --pink-soft:light-dark(#F8E3EA,#3B2730);--warn:light-dark(#9A5B12,#E9B26A);--warn-soft:light-dark(#FBEEDC,#3A2E1C)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Zen Maru Gothic","Hiragino Maru Gothic ProN","Hiragino Sans",system-ui,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.wrap{max-width:980px;margin:0 auto;padding:28px max(4vw,16px) 64px}
+header h1{font-size:clamp(28px,5vw,40px);line-height:1.1;margin:0 0 8px;text-wrap:balance}
+header p{margin:0;color:var(--muted);max-width:62ch}
+.status{display:flex;gap:12px;align-items:center;margin:20px 0 0;padding:12px 16px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:14px}
+.status .dot{width:10px;height:10px;border-radius:50%;background:var(--warn);flex:none}
+.status.ready .dot{background:var(--accent)}.status.off .dot{background:var(--muted)}
+.status .bar{flex:1;height:6px;border-radius:3px;background:var(--line);overflow:hidden;max-width:220px}
+.status .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.status.ready .bar,.status.off .bar{display:none}
+</style>
+<div class="wrap">
+<header>
+  <h1>AI背景透過ツール</h1>
+  <p>画像をまとめて入れるだけで、背景を透明にして、余白カット・サイズ変更・300dpiまで仕上げます。イラストの中の白は残します。画像はどこにも送信されません。</p>
+  <div class="status" id="status"><span class="dot"></span><span id="status-text">AIを準備しています…（初回だけ1〜2分かかります）</span><span class="bar"><i id="status-bar"></i></span></div>
+</header>
+
+<style>
+.panel{margin-top:20px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px}
+.row{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:center}
+.field{display:flex;align-items:center;gap:10px;font-size:15px}
+.field>span{color:var(--muted);font-size:14px}
+select,input[type=text]{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 12px;font-size:16px}
+input[type=text]{width:9em}
+.check{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;font-size:15px}
+.check input{width:20px;height:20px;accent-color:var(--accent)}
+details{margin-top:12px;border-top:1px dashed var(--line);padding-top:10px}
+summary{cursor:pointer;color:var(--accent);font-size:15px;min-height:36px;display:flex;align-items:center}
+.adv{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 24px;margin-top:10px}
+.adv label{display:grid;gap:4px;font-size:14px;color:var(--muted)}
+.adv input[type=range]{width:100%;accent-color:var(--accent);min-height:32px}
+.hint{font-size:13px;color:var(--muted)}
+</style>
+<section class="panel" aria-label="仕上げの設定">
+  <div class="row">
+    <label class="field"><span>仕上がりサイズ</span>
+      <select id="size"><option value="0">そのまま</option><option value="2000">長い辺 2000px</option><option value="3000" selected>長い辺 3000px</option><option value="4000">長い辺 4000px</option></select></label>
+    <label class="check"><input type="checkbox" id="square" checked>正方形にする</label>
+    <label class="check"><input type="checkbox" id="trim" checked>余白をカット</label>
+    <label class="field"><span>ファイル名</span>
+      <select id="naming"><option value="keep">元の名前のまま</option><option value="seq">連番にする</option></select></label>
+    <input type="text" id="basename" value="clipart" aria-label="連番の名前" hidden>
+  </div>
+  <details>
+    <summary>細かい調整（うまくいかない時だけ）</summary>
+    <div class="adv">
+      <label>背景の消し具合 <b id="tol-v">16</b>
+        <input type="range" id="tol" min="6" max="40" value="16">
+        <span class="hint">背景が残る → 右へ ／ 絵のふちが欠ける → 左へ</span></label>
+      <label>囲まれた部分（腕のすき間・取っ手の穴など）
+        <select id="holes"><option value="auto">自動で判断</option><option value="keep">全部残す</option><option value="remove">背景と同じ色なら消す</option></select>
+        <span class="hint">白い部分が穴のように消えた時は「全部残す」</span></label>
+      <label>ふちのなめらかさ <b id="fe-v">2</b>
+        <input type="range" id="feather" min="1" max="4" value="2"></label>
+      <label class="check" style="color:var(--ink)"><input type="checkbox" id="useai" checked>AIで被写体を判定する</label>
+    </div>
+  </details>
+</section>
+
+<style>
+#drop{position:relative;margin-top:20px;border:2px dashed var(--accent);border-radius:20px;padding:44px 20px;text-align:center;cursor:pointer;
+  background:var(--soft) linear-gradient(var(--line) 1px,transparent 1px) 0 0/24px 24px,var(--soft) linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/24px 24px;
+  background-blend-mode:normal;transition:background-color .15s}
+#drop.over{border-color:var(--pink);background-color:var(--pink-soft)}
+#drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+#drop b{display:block;font-size:20px;margin-bottom:4px}
+#drop span{color:var(--muted);font-size:14px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.btn{min-height:46px;padding:0 20px;border-radius:12px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:15px}
+.btn.main{background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:700}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.bgpick{margin-left:auto;display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted)}
+.bgpick button{width:34px;height:34px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}
+.bgpick button[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+</style>
+<div id="drop">
+  <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="画像を選ぶ">
+  <b>画像をここにドロップ</b>
+  <span>またはクリックして選択 ・ PNG / JPG / WebP ・ 何枚でもOK</span>
+</div>
+<div class="actions">
+  <button class="btn main" id="go" disabled>背景透過をスタート</button>
+  <button class="btn" id="zip" disabled>まとめて保存（ZIP）</button>
+  <button class="btn" id="clear" disabled>クリア</button>
+  <div class="bgpick" role="group" aria-label="確認用の背景">確認用の背景
+    <button data-bg="check" aria-pressed="true" title="チェック柄" style="background:repeating-conic-gradient(#cfcfcf 0 25%,#fff 0 50%) 0 0/10px 10px"></button>
+    <button data-bg="dark" aria-pressed="false" title="黒" style="background:#1d1d1f"></button>
+    <button data-bg="pink" aria-pressed="false" title="ピンク" style="background:#ff2fa8"></button>
+  </div>
+</div>
+<p class="hint" id="msg" aria-live="polite"></p>
+
+<style>
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:14px;margin-top:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+.thumb{aspect-ratio:1;display:flex;align-items:center;justify-content:center;padding:10px;position:relative}
+.thumb img{max-width:100%;max-height:100%;object-fit:contain}
+.grid[data-bg=check] .thumb{background:repeating-conic-gradient(#d9d9d9 0 25%,#fff 0 50%) 0 0/16px 16px}
+.grid[data-bg=dark] .thumb{background:#1d1d1f}
+.grid[data-bg=pink] .thumb{background:#ff2fa8}
+.thumb .spin{position:absolute;inset:auto 10px 10px auto;font-size:12px;padding:3px 10px;border-radius:20px;background:var(--warn-soft);color:var(--warn)}
+.meta{padding:10px 12px;display:grid;gap:8px}
+.name{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:12px;color:var(--muted)}
+.tag.err{color:var(--pink)}
+.cbtns{display:flex;gap:6px}
+.cbtns .btn{flex:1;min-height:40px;padding:0 8px;font-size:14px}
+.empty{color:var(--muted);text-align:center;padding:30px 0;font-size:14px}
+</style>
+<div class="grid" id="grid" data-bg="check"></div>
+<p class="empty" id="empty">ここに仕上がりが並びます</p>
+</div>
+
+<style>
+.ov{position:fixed;inset:0;background:rgba(10,20,15,.6);display:none;align-items:center;justify-content:center;padding:12px;z-index:9}
+.ov.open{display:flex}
+.ed{background:var(--card);border-radius:18px;width:min(860px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden}
+.ed-top{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line)}
+.ed-top b{font-size:17px}
+.stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:10px;background:repeating-conic-gradient(#d9d9d9 0 25%,#fff 0 50%) 0 0/16px 16px;touch-action:none}
+.stage canvas{max-width:100%;max-height:60vh;cursor:crosshair}
+.ed-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 16px}
+.mode{min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
+.mode[aria-pressed=true].restore{background:var(--soft);border-color:var(--accent);color:var(--accent)}
+.mode[aria-pressed=true].erase{background:var(--pink-soft);border-color:var(--pink);color:var(--pink)}
+.ed-tools label{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted)}
+.ed-tools input[type=range]{width:140px;accent-color:var(--accent)}
+.ed-bot{display:flex;gap:8px;padding:0 16px 16px;flex-wrap:wrap}
+</style>
+<div class="ov" id="ov" role="dialog" aria-modal="true" aria-labelledby="ed-title">
+  <div class="ed">
+    <div class="ed-top"><b id="ed-title">仕上がりを手直し</b><button class="btn" id="ed-close" aria-label="閉じる">閉じる</button></div>
+    <div class="stage" id="stage"><canvas id="ed-cv"></canvas></div>
+    <div class="ed-tools">
+      <button class="mode restore" data-mode="restore" aria-pressed="true">復元（消えすぎを戻す）</button>
+      <button class="mode erase" data-mode="erase" aria-pressed="false">消去（消し残しを消す）</button>
+      <label>ブラシ <input type="range" id="brush" min="4" max="120" value="30"></label>
+    </div>
+    <div class="ed-bot">
+      <button class="btn main" id="ed-save">この内容で決定</button>
+      <button class="btn" id="ed-undo">1つ戻す</button>
+      <button class="btn" id="ed-reset">自動の結果に戻す</button>
+    </div>
+  </div>
+</div>
+
+<script id="algo-src">
+/* 背景透過アルゴリズム(clipart_kit v2 の移植)。外部依存なし。 */
+(function (root) {
+  "use strict";
+
+  // ---------- 基本 ----------
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+  // 二乗ユークリッド距離変換(Felzenszwalb)。feat[i]=1 の画素からの距離²
+  function edt2(feat, w, h) {
+    const INF = 1e20, n = Math.max(w, h);
+    const out = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) out[i] = feat[i] ? 0 : INF;
+    const f = new Float64Array(n), d = new Float64Array(n), z = new Float64Array(n + 1);
+    const v = new Int32Array(n);
+    function pass(len) {
+      let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+      for (let q = 1; q < len; q++) {
+        let p = v[k];
+        let s = ((f[q] + q * q) - (f[p] + p * p)) / (2 * q - 2 * p);
+        while (s <= z[k]) {
+          k--; p = v[k];
+          s = ((f[q] + q * q) - (f[p] + p * p)) / (2 * q - 2 * p);
+        }
+        k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+      }
+      k = 0;
+      for (let q = 0; q < len; q++) {
+        while (z[k + 1] < q) k++;
+        const p = v[k];
+        d[q] = (q - p) * (q - p) + f[p];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      for (let y = 0; y < h; y++) f[y] = out[y * w + x];
+      pass(h);
+      for (let y = 0; y < h; y++) out[y * w + x] = d[y];
+    }
+    for (let y = 0; y < h; y++) {
+      const o = y * w;
+      for (let x = 0; x < w; x++) f[x] = out[o + x];
+      pass(w);
+      for (let x = 0; x < w; x++) out[o + x] = d[x];
+    }
+    return out;
+  }
+
+  function any(m) { for (let i = 0; i < m.length; i++) if (m[i]) return true; return false; }
+  function count(m) { let c = 0; for (let i = 0; i < m.length; i++) c += m[i]; return c; }
+  function not(m) { const o = new Uint8Array(m.length); for (let i = 0; i < m.length; i++) o[i] = m[i] ? 0 : 1; return o; }
+
+  // 円形に r px 膨張
+  function dilate(m, w, h, r) {
+    if (r <= 0 || !any(m)) return m.slice();
+    const e = edt2(m, w, h), r2 = r * r, o = new Uint8Array(m.length);
+    for (let i = 0; i < m.length; i++) o[i] = e[i] <= r2 ? 1 : 0;
+    return o;
+  }
+  function erode(m, w, h, r) { return not(dilate(not(m), w, h, r)); }
+
+  // 正方形の最大値フィルタ(uint8)
+  function maxFilter(a, w, h, size) {
+    const r = size >> 1;
+    if (r <= 0) return a.slice();
+    const tmp = new Uint8Array(w * h), out = new Uint8Array(w * h);
+    const dq = new Int32Array(Math.max(w, h) + 2 * r + 2);
+    for (let y = 0; y < h; y++) {
+      const o = y * w; let hd = 0, tl = 0;
+      for (let x = -r; x < w + r; x++) {
+        const xi = x + r;
+        if (xi < w) { const val = a[o + xi]; while (tl > hd && a[o + dq[tl - 1]] <= val) tl--; dq[tl++] = xi; }
+        if (x >= 0) { while (dq[hd] < x - r) hd++; tmp[o + x] = a[o + dq[hd]]; }
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let hd = 0, tl = 0;
+      for (let y = -r; y < h + r; y++) {
+        const yi = y + r;
+        if (yi < h) { const val = tmp[yi * w + x]; while (tl > hd && tmp[dq[tl - 1] * w + x] <= val) tl--; dq[tl++] = yi; }
+        if (y >= 0) { while (dq[hd] < y - r) hd++; out[y * w + x] = tmp[dq[hd] * w + x]; }
+      }
+    }
+    return out;
+  }
+
+  // 4連結ラベリング。bbox も返す
+  function label(m, w, h) {
+    const lab = new Int32Array(w * h), q = new Int32Array(w * h);
+    let n = 0; const bb = [0, 0, 0, 0];
+    const boxes = [bb];
+    for (let s = 0; s < w * h; s++) {
+      if (!m[s] || lab[s]) continue;
+      n++; let qh = 0, qt = 0; q[qt++] = s; lab[s] = n;
+      let x0 = w, y0 = h, x1 = -1, y1 = -1;
+      while (qh < qt) {
+        const p = q[qh++], y = (p / w) | 0, x = p - y * w;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (x > 0 && m[p - 1] && !lab[p - 1]) { lab[p - 1] = n; q[qt++] = p - 1; }
+        if (x < w - 1 && m[p + 1] && !lab[p + 1]) { lab[p + 1] = n; q[qt++] = p + 1; }
+        if (y > 0 && m[p - w] && !lab[p - w]) { lab[p - w] = n; q[qt++] = p - w; }
+        if (y < h - 1 && m[p + w] && !lab[p + w]) { lab[p + w] = n; q[qt++] = p + w; }
+      }
+      boxes.push([x0, y0, x1 + 1, y1 + 1]);
+    }
+    return { lab, n, boxes };
+  }
+
+  function borderConnected(m, w, h) {
+    if (!any(m)) return m.slice();
+    const { lab, n } = label(m, w, h);
+    const edge = new Uint8Array(n + 1);
+    for (let x = 0; x < w; x++) { edge[lab[x]] = 1; edge[lab[(h - 1) * w + x]] = 1; }
+    for (let y = 0; y < h; y++) { edge[lab[y * w]] = 1; edge[lab[y * w + w - 1]] = 1; }
+    edge[0] = 0;
+    const o = new Uint8Array(m.length);
+    for (let i = 0; i < m.length; i++) o[i] = edge[lab[i]];
+    return o;
+  }
+
+  // 輪郭のすき間(幅 < 2*seal)をふさいで、縁と繋がった背景を求める
+  function borderConnectedSealed(cand, w, h, seal) {
+    if (seal <= 0) return borderConnected(cand, w, h);
+    const fgGrown = dilate(not(cand), w, h, seal);
+    const sealed = new Uint8Array(cand.length);
+    for (let i = 0; i < cand.length; i++) sealed[i] = cand[i] && !fgGrown[i] ? 1 : 0;
+    const seeds = borderConnected(sealed, w, h);
+    if (!any(seeds)) return borderConnected(cand, w, h);
+    // ふさいだ分だけ、元の輪郭ぎりぎりまで戻す(cand 内で seal+1 歩)
+    const out = seeds.slice(), q = new Int32Array(cand.length);
+    let qt = 0;
+    for (let i = 0; i < out.length; i++) if (out[i]) q[qt++] = i;
+    let qh = 0;
+    for (let step = 0; step < seal + 1; step++) {
+      const end = qt;
+      while (qh < end) {
+        const p = q[qh++], y = (p / w) | 0, x = p - y * w;
+        if (x > 0 && cand[p - 1] && !out[p - 1]) { out[p - 1] = 1; q[qt++] = p - 1; }
+        if (x < w - 1 && cand[p + 1] && !out[p + 1]) { out[p + 1] = 1; q[qt++] = p + 1; }
+        if (y > 0 && cand[p - w] && !out[p - w]) { out[p - w] = 1; q[qt++] = p - w; }
+        if (y < h - 1 && cand[p + w] && !out[p + w]) { out[p + w] = 1; q[qt++] = p + w; }
+      }
+    }
+    return out;
+  }
+
+  function gauss1d(src, w, h, sigma, horiz) {
+    const r = Math.max(1, Math.ceil(sigma * 3)), k = new Float32Array(2 * r + 1);
+    let s = 0;
+    for (let i = -r; i <= r; i++) { k[i + r] = Math.exp(-(i * i) / (2 * sigma * sigma)); s += k[i + r]; }
+    for (let i = 0; i < k.length; i++) k[i] /= s;
+    const out = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let acc = 0;
+      for (let i = -r; i <= r; i++) {
+        let xx = horiz ? x + i : x, yy = horiz ? y : y + i;
+        // 反射境界(scipy の reflect と同じ)
+        if (xx < 0) xx = -xx - 1; else if (xx >= w) xx = 2 * w - xx - 1;
+        if (yy < 0) yy = -yy - 1; else if (yy >= h) yy = 2 * h - yy - 1;
+        xx = clamp(xx, 0, w - 1); yy = clamp(yy, 0, h - 1);
+        acc += src[yy * w + xx] * k[i + r];
+      }
+      out[y * w + x] = acc;
+    }
+    return out;
+  }
+  function gauss(src, w, h, sigma) { return gauss1d(gauss1d(src, w, h, sigma, true), w, h, sigma, false); }
+
+  // ---------- 背景色の推定 ----------
+  function detectBg(px, w, h) {
+    const b = Math.max(1, Math.floor(Math.min(w, h) / 100));
+    const cnt = new Int32Array(32768), sum = new Float64Array(32768 * 3);
+    function add(x, y) {
+      const i = (y * w + x) * 4, r = px[i], g = px[i + 1], bl = px[i + 2];
+      const key = (r >> 3) * 1024 + (g >> 3) * 32 + (bl >> 3);
+      cnt[key]++; sum[key * 3] += r; sum[key * 3 + 1] += g; sum[key * 3 + 2] += bl;
+    }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (y < b || y >= h - b || x < b || x >= w - b) add(x, y);
+    }
+    let best = 0;
+    for (let k = 1; k < 32768; k++) if (cnt[k] > cnt[best]) best = k;
+    const c = Math.max(1, cnt[best]);
+    return [Math.round(sum[best * 3] / c), Math.round(sum[best * 3 + 1] / c), Math.round(sum[best * 3 + 2] / c)];
+  }
+
+  // 場所ごとの背景色(紙の質感・周辺のくすみ・グラデーション対応)
+  function localBgMap(px, w, h, seeds, key) {
+    const f = 256 / Math.max(w, h);
+    const sw = Math.max(8, Math.round(w * f)), sh = Math.max(8, Math.round(h * f));
+    const den = new Float32Array(sw * sh), num = [new Float32Array(sw * sh), new Float32Array(sw * sh), new Float32Array(sw * sh)];
+    const area = new Float32Array(sw * sh);
+    for (let y = 0; y < h; y++) {
+      const cy = Math.min(sh - 1, Math.floor(y * sh / h));
+      for (let x = 0; x < w; x++) {
+        const cx = Math.min(sw - 1, Math.floor(x * sw / w)), c = cy * sw + cx, i = y * w + x;
+        area[c]++;
+        if (seeds[i]) { den[c]++; num[0][c] += px[i * 4]; num[1][c] += px[i * 4 + 1]; num[2][c] += px[i * 4 + 2]; }
+      }
+    }
+    for (let c = 0; c < sw * sh; c++) { const a = Math.max(1, area[c]); den[c] /= a; num[0][c] /= a; num[1][c] /= a; num[2][c] /= a; }
+    const sigma = Math.max(2, 0.035 * Math.max(sw, sh));
+    const db = gauss(den, sw, sh, sigma), nb = num.map(a => gauss(a, sw, sh, sigma));
+    const est = new Uint8ClampedArray(sw * sh * 3);
+    for (let c = 0; c < sw * sh; c++) {
+      const wg = clamp(db[c] / 0.02, 0, 1);
+      for (let k = 0; k < 3; k++) {
+        const e = nb[k][c] / Math.max(db[c], 1e-6);
+        est[c * 3 + k] = Math.round(e * wg + key[k] * (1 - wg));
+      }
+    }
+    // バイリニアで元サイズへ
+    const out = new Uint8ClampedArray(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      let sy = (y + 0.5) * sh / h - 0.5; sy = clamp(sy, 0, sh - 1);
+      const y0 = Math.floor(sy), y1 = Math.min(sh - 1, y0 + 1), fy = sy - y0;
+      for (let x = 0; x < w; x++) {
+        let sx = (x + 0.5) * sw / w - 0.5; sx = clamp(sx, 0, sw - 1);
+        const x0 = Math.floor(sx), x1 = Math.min(sw - 1, x0 + 1), fx = sx - x0;
+        for (let k = 0; k < 3; k++) {
+          const a = est[(y0 * sw + x0) * 3 + k], b = est[(y0 * sw + x1) * 3 + k];
+          const c = est[(y1 * sw + x0) * 3 + k], d = est[(y1 * sw + x1) * 3 + k];
+          out[(y * w + x) * 3 + k] = (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+        }
+      }
+    }
+    return out;
+  }
+
+  function distMap(px, bg, n, perPixel) {
+    const d = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const b0 = perPixel ? bg[i * 3] : bg[0], b1 = perPixel ? bg[i * 3 + 1] : bg[1], b2 = perPixel ? bg[i * 3 + 2] : bg[2];
+      const a = Math.abs(px[i * 4] - b0), b = Math.abs(px[i * 4 + 1] - b1), c = Math.abs(px[i * 4 + 2] - b2);
+      d[i] = a > b ? (a > c ? a : c) : (b > c ? b : c);
+    }
+    return d;
+  }
+  function thresh(d, t) { const o = new Uint8Array(d.length); for (let i = 0; i < d.length; i++) o[i] = d[i] <= t ? 1 : 0; return o; }
+
+  // 背景のザラつき具合から許容差を自動調整
+  function estimateTol(d, seeds, w, h, base) {
+    const inner = erode(seeds, w, h, 3);
+    const hist = new Float64Array(256); let n = 0;
+    for (let i = 0; i < d.length; i++) if (inner[i]) { hist[d[i]]++; n++; }
+    if (n < 200) return base;
+    const target = 0.92 * (n - 1); let acc = 0, p = 0;
+    for (let v = 0; v < 256; v++) { if (acc + hist[v] > target) { p = v; break; } acc += hist[v]; }
+    return clamp(p + 5, base, 48);
+  }
+
+  function coverageAlpha(d, bgcore, w, h, feather) {
+    const alpha = new Float32Array(d.length).fill(255);
+    if (!any(bgcore)) return alpha;
+    for (let i = 0; i < d.length; i++) if (bgcore[i]) alpha[i] = 0;
+    const f = Math.max(0, feather | 0);
+    if (f > 0) {
+      const k = f * 2 + 1, grown = dilate(bgcore, w, h, f);
+      const dref = maxFilter(d, w, h, k * 2 + 1);
+      for (let i = 0; i < d.length; i++) {
+        if (grown[i] && !bgcore[i]) alpha[i] = clamp(d[i] / Math.max(dref[i], 8), 0, 1) * 255;
+      }
+    }
+    return alpha;
+  }
+
+  // 穴の周りを囲む被写体が太いか(本物の穴)、細い線だけか(線画の中の白)
+  function thickSurround(pl, cand, coreAll, w, h, seal) {
+    const out = new Uint8Array(cand.length);
+    const sub = not(coreAll);
+    const dt = edt2(coreAll, w, h);
+    const R = 12, need = Math.max(5, seal + 2);
+    for (let i = 1; i < cand.length; i++) {
+      if (!cand[i]) continue;
+      const bx = pl.boxes[i];
+      const x0 = Math.max(0, bx[0] - R), y0 = Math.max(0, bx[1] - R), x1 = Math.min(w, bx[2] + R), y1 = Math.min(h, bx[3] + R);
+      const bw = x1 - x0, bh = y1 - y0;
+      const pk = new Uint8Array(bw * bh);
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) pk[y * bw + x] = pl.lab[(y + y0) * w + x + x0] === i ? 1 : 0;
+      // 穴埋め(中の目や口は無視して外周だけ見る)
+      const outside = borderConnected(not(pk), bw, bh);
+      for (let j = 0; j < pk.length; j++) pk[j] = outside[j] ? 0 : 1;
+      const ring = dilate(pk, bw, bh, R);
+      const vals = [];
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+        const j = y * bw + x, g = (y + y0) * w + x + x0;
+        if (ring[j] && !pk[j] && sub[g]) vals.push(Math.sqrt(dt[g]));
+      }
+      if (!vals.length) continue;
+      vals.sort((a, b) => a - b);
+      const p90 = vals[Math.min(vals.length - 1, Math.floor(0.9 * (vals.length - 1)))];
+      out[i] = p90 >= need ? 1 : 0;
+    }
+    return out;
+  }
+
+  // ---------- 本体 ----------
+  // px: RGBA(Uint8ClampedArray)。mask: AIの被写体マスク(Uint8Array 0..255) または null
+  // 戻り値: 新しい RGBA と情報
+  function smartAlpha(px, w, h, mask, opt) {
+    opt = Object.assign({ tol: 16, feather: 2, holes: "auto", key: null }, opt || {});
+    const n = w * h, base = opt.tol;
+    const seal = clamp(Math.round(Math.min(w, h) * 0.0025), 2, 8);
+    const key = opt.key || detectBg(px, w, h);
+    const info = { ai: !!mask };
+
+    let d = distMap(px, key, n, false);
+    let tol = clamp(estimateTol(d, borderConnectedSealed(thresh(d, base), w, h, seal), w, h, base), base, 48);
+    let seeds = borderConnectedSealed(thresh(d, tol), w, h, seal);
+    let bgmap = null;
+    for (let it = 0; it < 6; it++) {
+      bgmap = localBgMap(px, w, h, seeds, key);
+      d = distMap(px, bgmap, n, true);
+      tol = estimateTol(d, seeds, w, h, base);
+      const prev = count(seeds);
+      seeds = borderConnectedSealed(thresh(d, tol), w, h, seal);
+      if (count(seeds) <= prev * 1.002) break;
+    }
+    const coreAll = thresh(d, tol);
+    info.tol = tol;
+
+    let bgcore, keepSoft = null, restore = new Uint8Array(n), mb = null;
+    if (mask) {
+      mb = gauss(Float32Array.from(mask), w, h, 1.0);
+      const fg = new Uint8Array(n);
+      for (let i = 0; i < n; i++) fg[i] = mb[i] >= 128 ? 1 : 0;
+      // (1) 外側の背景: AIが被写体と言う「太い」部分だけ残す(細いフチの白は消す)
+      let ok = new Uint8Array(n);
+      for (let i = 0; i < n; i++) ok[i] = seeds[i] && mb[i] >= 120 ? 1 : 0;
+      if (any(ok)) { const op = dilate(erode(ok, w, h, 3), w, h, 4); for (let i = 0; i < n; i++) ok[i] = ok[i] && op[i]; }
+      keepSoft = ok;
+      bgcore = new Uint8Array(n);
+      for (let i = 0; i < n; i++) bgcore[i] = seeds[i] && !ok[i] ? 1 : 0;
+
+      // (2) 囲まれた背景色の塊
+      const pockets = new Uint8Array(n);
+      for (let i = 0; i < n; i++) pockets[i] = coreAll[i] && !seeds[i] ? 1 : 0;
+      if (any(pockets)) {
+        const pl = label(pockets, w, h), m = pl.n + 1;
+        const cnt = new Float64Array(m), fgc = new Float64Array(m), s1 = new Float64Array(m), s2 = new Float64Array(m);
+        for (let i = 0; i < n; i++) { const l = pl.lab[i]; if (!l) continue; cnt[l]++; fgc[l] += fg[i]; s1[l] += d[i]; s2[l] += d[i] * d[i]; }
+        const inner = erode(seeds, w, h, 3);
+        let bn = 0, bs = 0, bs2 = 0;
+        for (let i = 0; i < n; i++) if (inner[i]) { bn++; bs += d[i]; bs2 += d[i] * d[i]; }
+        const bmd = bn ? bs / bn : 0, bsd = bn ? Math.sqrt(Math.max(bs2 / bn - bmd * bmd, 0)) : 0;
+        const take = new Uint8Array(m), minA = Math.max(64, n * 0.00005);
+        for (let l = 1; l < m; l++) {
+          const c = Math.max(cnt[l], 1), md = s1[l] / c, sd = Math.sqrt(Math.max(s2[l] / c - md * md, 0)), fr = fgc[l] / c;
+          const tight = Math.abs(md - bmd) <= Math.max(3, 0.3 * tol) && sd <= bsd * 1.6 + 2;
+          if (opt.holes === "remove") take[l] = fr < 0.5 ? 1 : 0;
+          else if (opt.holes === "keep") take[l] = 0;
+          else take[l] = fr < 0.15 && tight && cnt[l] >= minA ? 1 : 0;
+        }
+        if (opt.holes === "auto" && any(take)) {
+          const th = thickSurround(pl, take, coreAll, w, h, seal);
+          for (let l = 1; l < m; l++) take[l] = take[l] && th[l];
+        }
+        for (let i = 0; i < n; i++) if (take[pl.lab[i]]) bgcore[i] = 1;
+      }
+      // (3) AIが消したけれど、色がはっきり背景と違う塊(星・小さな飾り)は戻す
+      if (!opt.trustAi) {
+        const l2 = label(not(coreAll), w, h), m = l2.n + 1;
+        const strongT = Math.max(3 * tol, 60);
+        const cnt = new Float64Array(m), fgc = new Float64Array(m), st = new Float64Array(m);
+        for (let i = 0; i < n; i++) { const l = l2.lab[i]; if (!l) continue; cnt[l]++; fgc[l] += fg[i]; if (d[i] > strongT) st[l]++; }
+        const minA = Math.max(16, n * 0.00002), drop = new Uint8Array(m);
+        for (let l = 1; l < m; l++) drop[l] = fgc[l] / Math.max(cnt[l], 1) < 0.05 && st[l] >= minA ? 1 : 0;
+        for (let i = 0; i < n; i++) restore[i] = drop[l2.lab[i]];
+      }
+    } else {
+      bgcore = seeds.slice();
+      let s = 0, k = 0; const mins = [];
+      for (let i = 0; i < n; i += 7) if (seeds[i]) mins.push(Math.min(bgmap[i * 3], bgmap[i * 3 + 1], bgmap[i * 3 + 2]));
+      mins.sort((a, b) => a - b);
+      const nearWhite = mins.length ? mins[mins.length >> 1] >= 250 : true;
+      if (opt.holes === "remove" || (opt.holes === "auto" && !nearWhite)) {
+        const pockets = new Uint8Array(n);
+        for (let i = 0; i < n; i++) pockets[i] = coreAll[i] && !seeds[i] ? 1 : 0;
+        if (any(pockets)) {
+          const pl = label(pockets, w, h), m = pl.n + 1;
+          const cnt = new Float64Array(m), s1 = new Float64Array(m);
+          for (let i = 0; i < n; i++) { const l = pl.lab[i]; if (l) { cnt[l]++; s1[l] += d[i]; } }
+          const lim = opt.holes === "remove" ? tol : 0.5 * tol, take = new Uint8Array(m);
+          for (let l = 1; l < m; l++) take[l] = cnt[l] >= n * 0.0002 && s1[l] / Math.max(cnt[l], 1) <= lim ? 1 : 0;
+          if (opt.holes === "auto" && any(take)) {
+            const th = thickSurround(pl, take, coreAll, w, h, seal);
+            for (let l = 1; l < m; l++) take[l] = take[l] && th[l];
+          }
+          for (let i = 0; i < n; i++) if (take[pl.lab[i]]) bgcore[i] = 1;
+        }
+      }
+    }
+
+    // アルファ
+    const alpha = coverageAlpha(d, bgcore, w, h, opt.feather);
+    if (mask) {
+      for (let i = 0; i < n; i++) if (keepSoft[i]) alpha[i] = clamp((mb[i] - 120) / 115, 0, 1) * 255;
+      const nearBg = thresh(d, 1.15 * tol);
+      const reach = borderConnectedSealed(nearBg, w, h, seal);
+      const mNear = maxFilter(mask, w, h, 2 * Math.max(2, opt.feather + 1) + 1);
+      for (let i = 0; i < n; i++) if (mNear[i] < 20 && reach[i] && !restore[i] && !keepSoft[i]) alpha[i] = 0;
+    }
+    // 背景に散らばった小さなゴミを消す(色のはっきりした点は残す)
+    {
+      const vis = new Uint8Array(n);
+      for (let i = 0; i < n; i++) vis[i] = alpha[i] > 8 ? 1 : 0;
+      const l3 = label(vis, w, h), m = l3.n + 1;
+      if (l3.n > 1) {
+        const cnt = new Float64Array(m), dmax = new Uint8Array(m);
+        for (let i = 0; i < n; i++) { const l = l3.lab[i]; if (l) { cnt[l]++; if (d[i] > dmax[l]) dmax[l] = d[i]; } }
+        const small = Math.max(12, n * 0.00003), junk = new Uint8Array(m);
+        let jn = 0;
+        for (let l = 1; l < m; l++) if (cnt[l] < small && dmax[l] <= 2.5 * tol) { junk[l] = 1; jn++; }
+        for (let i = 0; i < n; i++) if (junk[l3.lab[i]]) alpha[i] = 0;
+        info.specks = jn;
+      }
+    }
+    // 出力(元のアルファも尊重)+ フリンジ除去
+    const out = new Uint8ClampedArray(n * 4);
+    for (let i = 0; i < n; i++) {
+      let a = Math.min(alpha[i], px[i * 4 + 3]);
+      const af = a / 255;
+      for (let k = 0; k < 3; k++) {
+        const c = px[i * 4 + k];
+        out[i * 4 + k] = a > 0 && a < 255 ? clamp((c - bgmap[i * 3 + k] * (1 - af)) / Math.max(af, 0.15), 0, 255) : c;
+      }
+      out[i * 4 + 3] = Math.round(a);
+    }
+    return { data: out, info };
+  }
+
+  const api = { smartAlpha, detectBg };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.ClipAlgo = api;
+})(typeof self !== "undefined" ? self : this);
+
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const items = [];
+let aiState = "loading"; // loading | ready | off
+let imgly = null, worker = null, workerSeq = 0;
+const pending = new Map();
+
+// Safari の一部で OffscreenCanvas.convertToBlob が無い問題への対策
+if (typeof OffscreenCanvas !== "undefined" && !OffscreenCanvas.prototype.convertToBlob) {
+  OffscreenCanvas.prototype.convertToBlob = function (o) {
+    const c = document.createElement("canvas"); c.width = this.width; c.height = this.height;
+    c.getContext("2d").drawImage(this.transferToImageBitmap(), 0, 0);
+    return new Promise(r => c.toBlob(r, (o && o.type) || "image/png", o && o.quality));
+  };
+}
+
+// ---------- 計算はワーカーで(画面が固まらないように) ----------
+try {
+  const src = $("algo-src").textContent + `
+    self.onmessage = e => {
+      const { id, px, w, h, mask, opt } = e.data;
+      try { const r = ClipAlgo.smartAlpha(px, w, h, mask, opt); self.postMessage({ id, data: r.data, info: r.info }, [r.data.buffer]); }
+      catch (err) { self.postMessage({ id, error: String(err) }); }
+    };`;
+  worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+  worker.onmessage = e => { const p = pending.get(e.data.id); pending.delete(e.data.id); e.data.error ? p.reject(new Error(e.data.error)) : p.resolve(e.data); };
+  worker.onerror = () => { worker = null; };
+} catch (e) { worker = null; }
+
+function runAlgo(px, w, h, mask, opt) {
+  if (!worker) return Promise.resolve(window.ClipAlgo.smartAlpha(px, w, h, mask, opt));
+  return new Promise((resolve, reject) => {
+    const id = ++workerSeq; pending.set(id, { resolve, reject });
+    worker.postMessage({ id, px, w, h, mask, opt });
+  });
+}
+
+// ---------- AI(ブラウザの中で動く背景除去モデル) ----------
+const IMGLY = {
+  publicPath: "https://staticimgly.com/@imgly/background-removal-data/1.5.5/dist/",
+  model: "isnet_fp16",
+  output: { format: "image/png", quality: 1 },
+  progress: (key, cur, total) => { if (total) $("status-bar").style.width = Math.round(cur / total * 100) + "%"; }
+};
+function setStatus(state, text) {
+  aiState = state; const s = $("status");
+  s.classList.toggle("ready", state === "ready"); s.classList.toggle("off", state === "off");
+  $("status-text").textContent = text; updateButtons();
+}
+async function loadAI() {
+  try {
+    const t = new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 20000));
+    imgly = await Promise.race([import("https://esm.sh/@imgly/background-removal@1.5.5"), t]);
+    await imgly.preload(IMGLY);
+    setStatus("ready", "AIの準備ができました。画像を入れてください");
+  } catch (e) {
+    console.warn(e);
+    imgly = null;
+    setStatus("off", "このページではAIを読み込めませんでした。色の判定だけで透過します（囲まれた背景は消えにくくなります）");
+  }
+}
+loadAI();
+
+// ---------- 画像の読み込み ----------
+function fileToImageData(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0);
+      URL.revokeObjectURL(url); resolve(x.getImageData(0, 0, c.width, c.height));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("画像を読み込めません")); };
+    img.src = url;
+  });
+}
+async function aiMask(file, w, h) {
+  const blob = await imgly.removeBackground(file, IMGLY);
+  const bmp = await createImageBitmap(blob);
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(bmp, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, m = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) m[i] = d[i * 4 + 3];
+  return m;
+}
+function addFiles(list) {
+  const fs = [...list].filter(f => /^image\/(png|jpeg|webp)$/.test(f.type) || /\.(png|jpe?g|webp)$/i.test(f.name));
+  for (const f of fs) {
+    if (items.some(it => it.file.name === f.name && it.file.size === f.size)) continue;
+    items.push({ id: Math.random().toString(36).slice(2), file: f, status: "wait", url: URL.createObjectURL(f) });
+  }
+  render(); $("msg").textContent = fs.length ? "" : "PNG・JPG・WebPの画像を入れてください";
+}
+
+// ---------- 表示 ----------
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
+const LABEL = { wait: "待機中", proc: "処理中…", done: "", err: "エラー" };
+function render() {
+  $("grid").innerHTML = items.map((it, i) => `
+    <div class="card" data-id="${it.id}">
+      <div class="thumb"><img src="${it.preview || it.url}" alt="">${it.status === "proc" || it.status === "wait" ? `<span class="spin">${LABEL[it.status]}</span>` : ""}</div>
+      <div class="meta">
+        <div class="name" title="${esc(it.file.name)}">${esc(outName(it, i))}</div>
+        <div class="tag ${it.status === "err" ? "err" : ""}">${it.status === "err" ? esc(it.error || "エラー") : it.status === "done" ? esc(it.note) : "　"}</div>
+        <div class="cbtns">
+          <button class="btn" data-act="edit" ${it.status === "done" ? "" : "disabled"}>手直し</button>
+          <button class="btn" data-act="save" ${it.status === "done" ? "" : "disabled"}>保存</button>
+        </div>
+      </div>
+    </div>`).join("");
+  $("empty").hidden = items.length > 0;
+  updateButtons();
+}
+function updateButtons() {
+  const busy = items.some(it => it.status === "proc");
+  $("go").disabled = busy || aiState === "loading" && $("useai").checked || !items.some(it => it.status !== "done") && !items.length;
+  $("go").textContent = busy ? "処理しています…" : items.length && items.every(it => it.status === "done") ? "この設定でやり直す" : "背景透過をスタート";
+  $("zip").disabled = busy || !items.some(it => it.status === "done");
+  $("clear").disabled = busy || !items.length;
+}
+
+// ---------- 処理 ----------
+function opts() { return { tol: +$("tol").value, feather: +$("feather").value, holes: $("holes").value }; }
+async function processAll() {
+  const redo = items.length && items.every(it => it.status === "done");
+  const useAI = $("useai").checked && aiState === "ready";
+  for (const it of items) if (redo || it.status !== "done") it.status = "wait";
+  render();
+  let n = 0;
+  for (const it of items) {
+    if (it.status !== "wait") continue;
+    it.status = "proc"; render();
+    try {
+      if (!it.src) it.src = await fileToImageData(it.file);
+      const { width: w, height: h } = it.src;
+      if (useAI && !it.mask) it.mask = await aiMask(it.file, w, h);
+      const px = new Uint8ClampedArray(it.src.data);
+      const r = await runAlgo(px, w, h, useAI ? it.mask.slice() : null, opts());
+      it.auto = new ImageData(new Uint8ClampedArray(r.data), w, h);
+      it.cut = new ImageData(new Uint8ClampedArray(r.data), w, h);
+      it.method = useAI ? "AI＋色" : "色";
+      await refreshPreview(it);
+      it.status = "done"; n++;
+    } catch (e) { console.error(e); it.status = "err"; it.error = "うまく処理できませんでした"; }
+    render();
+  }
+  $("msg").textContent = n ? `${n}枚できました。気になる所は「手直し」で直せます。` : "";
+}
+function trimBox(img) {
+  const { width: w, height: h, data } = img; let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3] > 8) {
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  return x1 < 0 ? [0, 0, w, h] : [x0, y0, x1 + 1, y1 + 1];
+}
+// 仕上げ: 余白カット → 拡大縮小 → 正方形
+function finish(it, maxSide) {
+  const img = it.cut, full = document.createElement("canvas");
+  full.width = img.width; full.height = img.height; full.getContext("2d").putImageData(img, 0, 0);
+  const [x0, y0, x1, y1] = $("trim").checked ? trimBox(img) : [0, 0, img.width, img.height];
+  const tw = x1 - x0, th = y1 - y0, target = maxSide || +$("size").value;
+  const f = target ? target / Math.max(tw, th) : 1;
+  const nw = Math.max(1, Math.round(tw * f)), nh = Math.max(1, Math.round(th * f));
+  const side = $("square").checked ? Math.max(nw, nh) : 0;
+  const c = document.createElement("canvas"); c.width = side || nw; c.height = side || nh;
+  const x = c.getContext("2d"); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high";
+  x.drawImage(full, x0, y0, tw, th, Math.floor((c.width - nw) / 2), Math.floor((c.height - nh) / 2), nw, nh);
+  return { canvas: c, trimmed: [tw, th], scale: f };
+}
+async function refreshPreview(it) {
+  const p = finish(it, 520);
+  it.preview = p.canvas.toDataURL("image/png");
+  const t = +$("size").value, big = t ? t / Math.max(...p.trimmed) : 1;
+  it.note = `${it.method}で透過 ・ 余白カット後 ${p.trimmed[0]}×${p.trimmed[1]}px` + (big > 2.5 ? ` ・ 拡大率が大きめ（×${big.toFixed(1)}）` : "");
+}
+
+// ---------- PNG に 300dpi を書き込む ----------
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(bytes) { let c = 0xFFFFFFFF; for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+async function pngWithDpi(canvas, dpi) {
+  const blob = await new Promise(r => canvas.toBlob(r, "image/png"));
+  const src = new Uint8Array(await blob.arrayBuffer()), ppm = Math.round(dpi / 0.0254);
+  const chunk = new Uint8Array(21), dv = new DataView(chunk.buffer);
+  dv.setUint32(0, 9); chunk.set([112, 72, 89, 115], 4); dv.setUint32(8, ppm); dv.setUint32(12, ppm); chunk[16] = 1;
+  dv.setUint32(17, crc32(chunk.subarray(4, 17)));
+  const parts = [src.subarray(0, 8)]; let p = 8;
+  while (p < src.length) {
+    const len = new DataView(src.buffer, p, 4).getUint32(0), type = String.fromCharCode(...src.subarray(p + 4, p + 8)), end = p + 12 + len;
+    if (type !== "pHYs") parts.push(src.subarray(p, end));
+    if (type === "IHDR") parts.push(chunk);
+    p = end;
+  }
+  return new Blob(parts, { type: "image/png" });
+}
+function outName(it, i) {
+  if ($("naming").value === "seq") {
+    const base = ($("basename").value.trim() || "clipart").replace(/[\\/:*?"<>|]+/g, "_");
+    return `${base}_${String(i + 1).padStart(Math.max(2, String(items.length).length), "0")}.png`;
+  }
+  return it.file.name.replace(/\.[^.]+$/, "") + ".png";
+}
+
+// ---------- 保存(GitHub版はふつうのダウンロード、claude.ai版は保存の確認つき) ----------
+let dl = null;
+if (window.claude && window.claude.use) window.claude.use("downloads").then(x => { dl = x; }).catch(() => {});
+async function saveBlob(blob, name) {
+  if (dl) {
+    try { await dl.save({ filename: name, data: blob }); return true; }
+    catch (e) { if (e && e.code === "declined") return false; $("msg").textContent = "ここでは保存できませんでした。HTMLファイル版で試してください"; return false; }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  return true;
+}
+async function saveOne(i) {
+  const it = items[i]; $("msg").textContent = "書き出しています…";
+  const blob = await pngWithDpi(finish(it).canvas, 300);
+  if (await saveBlob(blob, outName(it, i))) $("msg").textContent = `${outName(it, i)} を保存しました`;
+}
+async function saveZip() {
+  if (!window.JSZip) { $("msg").textContent = "ZIPの部品を読み込み中です。少し待ってからもう一度押してください"; return; }
+  const zip = new JSZip(), done = items.map((it, i) => [it, i]).filter(([it]) => it.status === "done");
+  let k = 0;
+  for (const [it, i] of done) {
+    $("msg").textContent = `書き出しています… ${++k}/${done.length}`;
+    zip.file(outName(it, i), await pngWithDpi(finish(it).canvas, 300));
+    await new Promise(r => setTimeout(r));
+  }
+  const blob = await zip.generateAsync({ type: "blob" });
+  const name = ($("naming").value === "seq" ? ($("basename").value.trim() || "clipart") : "transparent") + ".zip";
+  if (await saveBlob(blob, name)) $("msg").textContent = `${done.length}枚をZIPで保存しました（300dpi）`;
+}
+
+// ---------- 手直しエディタ ----------
+const ed = { it: null, mode: "restore", undo: [], full: null, cv: $("ed-cv"), drawing: false, last: null };
+function openEditor(it) {
+  ed.it = it; ed.undo = []; ed.work = new ImageData(new Uint8ClampedArray(it.cut.data), it.cut.width, it.cut.height);
+  ed.full = document.createElement("canvas"); ed.full.width = it.cut.width; ed.full.height = it.cut.height;
+  ed.full.getContext("2d").putImageData(ed.work, 0, 0);
+  const s = Math.min(1, 1400 / Math.max(it.cut.width, it.cut.height));
+  ed.cv.width = Math.round(it.cut.width * s); ed.cv.height = Math.round(it.cut.height * s);
+  drawEd(); $("ov").classList.add("open"); $("ed-close").focus();
+}
+function drawEd() { const x = ed.cv.getContext("2d"); x.clearRect(0, 0, ed.cv.width, ed.cv.height); x.drawImage(ed.full, 0, 0, ed.cv.width, ed.cv.height); }
+function brushAt(cx, cy) {
+  const W = ed.work.width, H = ed.work.height, k = W / ed.cv.width;
+  const r = (+$("brush").value / 2) * k * (ed.cv.width / ed.cv.getBoundingClientRect().width);
+  const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(W, Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(H, Math.ceil(cy + r));
+  const d = ed.work.data, o = ed.it.src.data;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const dd = Math.hypot(x - cx, y - cy); if (dd > r) continue;
+    const t = Math.min(1, (r - dd) / Math.max(1.5, r * 0.25)), i = (y * W + x) * 4;
+    if (ed.mode === "erase") d[i + 3] = Math.round(d[i + 3] * (1 - t));
+    else { const a = Math.max(d[i + 3], Math.round(o[i + 3] * t)); if (a > d[i + 3]) { d[i] = o[i]; d[i + 1] = o[i + 1]; d[i + 2] = o[i + 2]; d[i + 3] = a; } }
+  }
+  ed.full.getContext("2d").putImageData(ed.work, 0, 0, x0, y0, x1 - x0, y1 - y0);
+}
+function evPos(e) { const b = ed.cv.getBoundingClientRect(), k = ed.work.width / b.width; return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; }
+ed.cv.addEventListener("pointerdown", e => {
+  ed.cv.setPointerCapture(e.pointerId); ed.drawing = true;
+  ed.undo.push(new Uint8ClampedArray(ed.work.data)); if (ed.undo.length > 15) ed.undo.shift();
+  ed.last = evPos(e); brushAt(...ed.last); drawEd();
+});
+ed.cv.addEventListener("pointermove", e => {
+  if (!ed.drawing) return;
+  const p = evPos(e), [lx, ly] = ed.last, steps = Math.max(1, Math.ceil(Math.hypot(p[0] - lx, p[1] - ly) / 4));
+  for (let s = 1; s <= steps; s++) brushAt(lx + (p[0] - lx) * s / steps, ly + (p[1] - ly) * s / steps);
+  ed.last = p; drawEd();
+});
+["pointerup", "pointercancel"].forEach(t => ed.cv.addEventListener(t, () => { ed.drawing = false; }));
+document.querySelectorAll(".mode").forEach(b => b.addEventListener("click", () => {
+  ed.mode = b.dataset.mode; document.querySelectorAll(".mode").forEach(x => x.setAttribute("aria-pressed", x === b));
+}));
+$("ed-undo").addEventListener("click", () => { const u = ed.undo.pop(); if (!u) return; ed.work.data.set(u); ed.full.getContext("2d").putImageData(ed.work, 0, 0); drawEd(); });
+$("ed-reset").addEventListener("click", () => { ed.undo.push(new Uint8ClampedArray(ed.work.data)); ed.work.data.set(ed.it.auto.data); ed.full.getContext("2d").putImageData(ed.work, 0, 0); drawEd(); });
+$("ed-save").addEventListener("click", async () => { ed.it.cut = ed.work; await refreshPreview(ed.it); closeEd(); render(); });
+function closeEd() { $("ov").classList.remove("open"); }
+$("ed-close").addEventListener("click", closeEd);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("ov").classList.contains("open")) closeEd(); });
+
+// ---------- イベント ----------
+const drop = $("drop");
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); });
+$("file").addEventListener("change", e => { addFiles(e.target.files); e.target.value = ""; });
+$("go").addEventListener("click", processAll);
+$("zip").addEventListener("click", saveZip);
+$("clear").addEventListener("click", () => { items.forEach(it => URL.revokeObjectURL(it.url)); items.length = 0; render(); $("msg").textContent = ""; });
+$("grid").addEventListener("click", e => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const id = b.closest(".card").dataset.id, i = items.findIndex(it => it.id === id);
+  if (b.dataset.act === "save") saveOne(i); else openEditor(items[i]);
+});
+document.querySelectorAll(".bgpick button").forEach(b => b.addEventListener("click", () => {
+  $("grid").dataset.bg = b.dataset.bg; document.querySelectorAll(".bgpick button").forEach(x => x.setAttribute("aria-pressed", x === b));
+}));
+$("tol").addEventListener("input", e => $("tol-v").textContent = e.target.value);
+$("feather").addEventListener("input", e => $("fe-v").textContent = e.target.value);
+$("naming").addEventListener("change", () => { $("basename").hidden = $("naming").value !== "seq"; render(); });
+$("basename").addEventListener("input", render);
+$("useai").addEventListener("change", updateButtons);
+["size", "square", "trim"].forEach(id => $(id).addEventListener("change", async () => {
+  for (const it of items) if (it.status === "done") await refreshPreview(it);
+  render();
+}));
+render();
+}
+</script>
+</body>
+</html>
